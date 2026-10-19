@@ -34,7 +34,11 @@ Adafruit_SGP41 sgp;
 
 VOCGasIndexAlgorithm vocAlgorithm;
 
-void printValues();
+bool bmeAvailable = false;
+bool sgpAvailable = false;
+uint8_t bmeAddress = kBme280Address;
+
+void printValues(bool conditioning = false);
 
 void sgp41Conditioning();
 
@@ -49,6 +53,7 @@ void setup() {
 
     Serial.begin(kSerialBaudRate);
     Wire.begin(kI2cSdaPin, kI2cSclPin, kI2cFrequencyHz);
+    Wire.setTimeOut(50);
 
     Serial.println("I2C sensor scan");
     const bool bmeAt76 = i2cDeviceResponds(kBme280Address);
@@ -58,20 +63,21 @@ void setup() {
     Serial.printf("BME280 at 0x77: %s\n", bmeAt77 ? "found" : "not found");
     Serial.printf("SGP40/SGP41 at 0x59: %s\n", sgpAt59 ? "found" : "not found");
 
-    if (!bme.begin(kBme280Address, &Wire) &&
-        !bme.begin(kBme280AlternateAddress, &Wire)) {
+    bmeAvailable = bme.begin(bmeAddress, &Wire);
+    if (!bmeAvailable) {
+        bmeAddress = kBme280AlternateAddress;
+        bmeAvailable = bme.begin(bmeAddress, &Wire);
+    }
+    if (!bmeAvailable) {
         ESP_LOGE(kMainLogTag, "Could not find a valid BME280 sensor");
-        while (1);
     }
 
-    if (!sgp.begin(kSgp41Address, &Wire)) {
+    sgpAvailable = sgp.begin(kSgp41Address, &Wire);
+    if (!sgpAvailable) {
         ESP_LOGE(kMainLogTag, "Could not find a valid SGP41 sensor");
-        while (1);
+    } else {
+        sgp41Conditioning();
     }
-
-    sgp41Conditioning();
-
-    ESP_LOGI(kMainLogTag, "BME280 and SGP41 sensors initialized successfully");
 
     const BaseType_t taskCreationResult = xTaskCreate(
         sensorReadTask,
@@ -110,85 +116,70 @@ void sensorReadTask(void*) {
 }
 
 void sgp41Conditioning() {
-    float temperature = 0.0;
-    float humidity = 0.0;
-    float pressure = 0.0;
-
-    uint16_t sraw_voc = 0;
-    uint16_t sraw_nox = 0;
-    int32_t vocIndex = 0;
-
     ESP_LOGI(kSgp41LogTag, "Conditioning (%" PRIu32 " seconds)...",
              kSgp41ConditioningDurationSeconds);
+    for (uint32_t i = 0; i < kSgp41ConditioningDurationSeconds && sgpAvailable; ++i) {
+        printValues(true);
+        delay(kSensorReadIntervalMs);
+    }
+}
 
-    for (uint32_t i = 0; i < kSgp41ConditioningDurationSeconds; ++i) {
+void printValues(bool conditioning) {
+    float temperature = NAN;
+    float humidity = NAN;
+    float pressure = NAN;
+
+    if (bmeAvailable && !i2cDeviceResponds(bmeAddress)) {
+        bmeAvailable = false;
+        ESP_LOGE(kMainLogTag, "BME280 disconnected; restart required");
+    }
+    if (bmeAvailable) {
         temperature = bme.readTemperature();
         humidity = bme.readHumidity();
         pressure = bme.readPressure() / 100.0F;
-
-        if (!std::isfinite(temperature) || temperature < -45.0F ||
-            temperature > 130.0F || !std::isfinite(humidity) ||
-            humidity < 0.0F || humidity > 100.0F) {
-            ESP_LOGE(kSgp41LogTag,
-                     "Skipping conditioning: invalid BME280 data (%.2f C, %.2f %%)",
-                     temperature, humidity);
-            delay(1000);
-            continue;
-        }
-
-        if (sgp.executeConditioning(&sraw_voc, humidity, temperature)) {
-            vocIndex = vocAlgorithm.process(sraw_voc);
-
-            ESP_LOGI(kSgp41LogTag,
-                     "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%, "
-                     "raw VOC: %u, VOC index: %" PRId32 "%s",
-                     temperature, pressure, humidity, sraw_voc,
-                     vocIndex, vocIndex == 0 ? " (VOC: warming up)" : "");
-
-        } else {
-            ESP_LOGE(kSgp41LogTag, "Error conditioning SGP41 sensor");
-        }
-        delay(1000);
     }
 
-}
-
-void printValues() {
-
-    float temperature = 0.0;
-    float humidity = 0.0;
-    float pressure = 0.0;
+    const bool temperatureValid = std::isfinite(temperature) &&
+                                  temperature >= -40.0F && temperature <= 85.0F;
+    const bool humidityValid = std::isfinite(humidity) &&
+                               humidity >= 0.0F && humidity <= 100.0F;
+    const bool pressureValid = std::isfinite(pressure) &&
+                               pressure >= 300.0F && pressure <= 1100.0F;
+    const bool compensationValid = temperatureValid && humidityValid;
+    const float compensationTemperature = compensationValid ? temperature : 25.0F;
+    const float compensationHumidity = compensationValid ? humidity : 50.0F;
 
     uint16_t sraw_voc = 0;
     uint16_t sraw_nox = 0;
     int32_t vocIndex = 0;
-
-    temperature = bme.readTemperature();
-    humidity = bme.readHumidity();
-    pressure = bme.readPressure() / 100.0F;
-
-    if (!std::isfinite(temperature) || temperature < -45.0F ||
-        temperature > 130.0F || !std::isfinite(humidity) ||
-        humidity < 0.0F || humidity > 100.0F) {
-        ESP_LOGE(kSgp41LogTag,
-                 "VOC unavailable: invalid BME280 data (%.2f C, %.2f %%)",
-                 temperature, humidity);
-        return;
+    bool vocValid = false;
+    if (sgpAvailable) {
+        vocValid = conditioning
+            ? sgp.executeConditioning(&sraw_voc, compensationHumidity, compensationTemperature)
+            : sgp.measureRawSignals(&sraw_voc, &sraw_nox, compensationHumidity, compensationTemperature);
+        if (vocValid) {
+            vocIndex = vocAlgorithm.process(sraw_voc);
+        } else {
+            sgpAvailable = false;
+            ESP_LOGE(kSgp41LogTag, "Error reading SGP41 sensor; restart required");
+        }
     }
 
-    if (sgp.measureRawSignals(&sraw_voc, &sraw_nox, humidity, temperature)) {
-        vocIndex = vocAlgorithm.process(sraw_voc);
-    } else {
-        ESP_LOGE(kSgp41LogTag, "VOC unavailable: error reading SGP41 sensor");
-        ESP_LOGI(kSgp41LogTag,
-                 "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%",
-                 temperature, pressure, humidity);
-        return;
+    char temperatureText[24] = "N/A";
+    char humidityText[24] = "N/A";
+    char pressureText[24] = "N/A";
+    char rawVocText[16] = "N/A";
+    char vocIndexText[16] = "N/A";
+    if (temperatureValid) snprintf(temperatureText, sizeof(temperatureText), "%.2f C", temperature);
+    if (humidityValid) snprintf(humidityText, sizeof(humidityText), "%.2f %%", humidity);
+    if (pressureValid) snprintf(pressureText, sizeof(pressureText), "%.2f hPa", pressure);
+    if (vocValid) {
+        snprintf(rawVocText, sizeof(rawVocText), "%u", sraw_voc);
+        snprintf(vocIndexText, sizeof(vocIndexText), "%" PRId32, vocIndex);
     }
-
     ESP_LOGI(kSgp41LogTag,
-             "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%, "
-             "raw VOC: %u, VOC index: %" PRId32 "%s",
-             temperature, pressure, humidity, sraw_voc,
-             vocIndex, vocIndex == 0 ? " (VOC: warming up)" : "");
+             "Temperature: %s, pressure: %s, humidity: %s, raw VOC: %s, VOC index: %s%s%s",
+             temperatureText, pressureText, humidityText, rawVocText, vocIndexText,
+             vocValid && (conditioning || vocIndex == 0) ? " (VOC: warming up)" : "",
+             vocValid && !compensationValid ? " (compensation: 25 C, 50 % RH)" : "");
 }
