@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">EnvMon</string>
+    <string name="my_stations">Moje stacje</string>
+    <string name="account">Konto</string>
+    <string name="stations_placeholder">Tutaj pojawią się Twoje stacje.</string>
+    <string name="account_placeholder">Tutaj pojawią się informacje o koncie.</string>
 </resources>
