@@ -21,6 +21,7 @@ constexpr UBaseType_t kSensorTaskPriority = 1;
 constexpr uint32_t kSgp41ConditioningDurationSeconds = 10;
 
 constexpr uint8_t kBme280Address = 0x76;
+constexpr uint8_t kBme280AlternateAddress = 0x77;
 constexpr uint8_t kSgp41Address = 0x59;
 
 constexpr char kMainLogTag[] = "MAIN";
@@ -38,12 +39,26 @@ void sgp41Conditioning();
 
 void sensorReadTask(void*);
 
+bool i2cDeviceResponds(uint8_t address) {
+    Wire.beginTransmission(address);
+    return Wire.endTransmission() == 0;
+}
+
 void setup() {
 
     Serial.begin(kSerialBaudRate);
     Wire.begin(kI2cSdaPin, kI2cSclPin, kI2cFrequencyHz);
 
-    if (!bme.begin(kBme280Address, &Wire)) {
+    Serial.println("I2C sensor scan");
+    const bool bmeAt76 = i2cDeviceResponds(kBme280Address);
+    const bool bmeAt77 = i2cDeviceResponds(kBme280AlternateAddress);
+    const bool sgpAt59 = i2cDeviceResponds(kSgp41Address);
+    Serial.printf("BME280 at 0x76: %s\n", bmeAt76 ? "found" : "not found");
+    Serial.printf("BME280 at 0x77: %s\n", bmeAt77 ? "found" : "not found");
+    Serial.printf("SGP40/SGP41 at 0x59: %s\n", sgpAt59 ? "found" : "not found");
+
+    if (!bme.begin(kBme280Address, &Wire) &&
+        !bme.begin(kBme280AlternateAddress, &Wire)) {
         ESP_LOGE(kMainLogTag, "Could not find a valid BME280 sensor");
         while (1);
     }
