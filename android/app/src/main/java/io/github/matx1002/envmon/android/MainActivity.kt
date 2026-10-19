@@ -5,11 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -20,12 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import io.github.matx1002.envmon.android.ui.screens.AccountScreen
+import io.github.matx1002.envmon.android.ui.screens.MyStationsScreen
 import io.github.matx1002.envmon.android.ui.theme.EnvMonTheme
 
 class MainActivity : ComponentActivity() {
@@ -87,29 +85,12 @@ fun EnvMonApp() {
                 .padding(innerPadding)
         ) {
             composable("stations") {
-                PlaceholderScreen(
-                    title = stringResource(R.string.my_stations),
-                    description = stringResource(R.string.stations_placeholder)
-                )
+                MyStationsScreen()
             }
             composable("account") {
-                PlaceholderScreen(
-                    title = stringResource(R.string.account),
-                    description = stringResource(R.string.account_placeholder)
-                )
+                AccountScreen()
             }
         }
-    }
-}
-
-@Composable
-private fun PlaceholderScreen(title: String, description: String) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(text = title, style = MaterialTheme.typography.headlineMedium)
-        Text(text = description)
     }
 }
 
