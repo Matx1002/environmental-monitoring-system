@@ -1,6 +1,7 @@
 #include <Wire.h>
 #include <SPI.h>
 #include <cinttypes>
+#include <cmath>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
 #include <Adafruit_SGP41.h>
@@ -125,14 +126,24 @@ void sgp41Conditioning() {
         humidity = bme.readHumidity();
         pressure = bme.readPressure() / 100.0F;
 
+        if (!std::isfinite(temperature) || temperature < -45.0F ||
+            temperature > 130.0F || !std::isfinite(humidity) ||
+            humidity < 0.0F || humidity > 100.0F) {
+            ESP_LOGE(kSgp41LogTag,
+                     "Skipping conditioning: invalid BME280 data (%.2f C, %.2f %%)",
+                     temperature, humidity);
+            delay(1000);
+            continue;
+        }
+
         if (sgp.executeConditioning(&sraw_voc, humidity, temperature)) {
             vocIndex = vocAlgorithm.process(sraw_voc);
 
             ESP_LOGI(kSgp41LogTag,
                      "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%, "
-                     "raw VOC: %u, VOC index: %" PRId32,
+                     "raw VOC: %u, VOC index: %" PRId32 "%s",
                      temperature, pressure, humidity, sraw_voc,
-                     vocIndex);
+                     vocIndex, vocIndex == 0 ? " (VOC: warming up)" : "");
 
         } else {
             ESP_LOGE(kSgp41LogTag, "Error conditioning SGP41 sensor");
@@ -156,15 +167,28 @@ void printValues() {
     humidity = bme.readHumidity();
     pressure = bme.readPressure() / 100.0F;
 
+    if (!std::isfinite(temperature) || temperature < -45.0F ||
+        temperature > 130.0F || !std::isfinite(humidity) ||
+        humidity < 0.0F || humidity > 100.0F) {
+        ESP_LOGE(kSgp41LogTag,
+                 "VOC unavailable: invalid BME280 data (%.2f C, %.2f %%)",
+                 temperature, humidity);
+        return;
+    }
+
     if (sgp.measureRawSignals(&sraw_voc, &sraw_nox, humidity, temperature)) {
         vocIndex = vocAlgorithm.process(sraw_voc);
     } else {
-        ESP_LOGE(kSgp41LogTag, "Error reading SGP41 sensor");
+        ESP_LOGE(kSgp41LogTag, "VOC unavailable: error reading SGP41 sensor");
+        ESP_LOGI(kSgp41LogTag,
+                 "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%",
+                 temperature, pressure, humidity);
+        return;
     }
 
     ESP_LOGI(kSgp41LogTag,
              "Temperature: %.2f C, pressure: %.2f hPa, humidity: %.2f %%, "
-             "raw VOC: %u, VOC index: %" PRId32,
+             "raw VOC: %u, VOC index: %" PRId32 "%s",
              temperature, pressure, humidity, sraw_voc,
-             vocIndex);
+             vocIndex, vocIndex == 0 ? " (VOC: warming up)" : "");
 }
